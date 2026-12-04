@@ -209,6 +209,26 @@ bool Runtime::slot_window_accept(int b, SlotWin& w) {
             }
         }
     }
+    if (sl.mix != nullptr && !grammar_dead && emit_a >= 0) {
+        // the language-mixing filter over the picks the window keeps (as the solo loop's)
+        int scan_rows = 0;
+        for (int i = 0; i <= emit_a; ++i) {
+            ++scan_rows;
+            const int32_t y = out_[(size_t) i];
+            const bool eos = std::find(o.eos_ids.begin(), o.eos_ids.end(), (int64_t) y) != o.eos_ids.end();
+            if (eos || sl.stop || sl.produced + scan_rows >= sl.max_new || sl.p + scan_rows + 2 > ctx) break;
+        }
+        const basalt::kernels::SamplerParams& msp = slot_sampling[(size_t) b];
+        const int miss = sl.mix->scan(out_.data(), scan_rows, 0, msp.temperature, msp.greedy);
+        if (miss >= 0) {
+            int32_t y = -1;
+            const basalt::model::Result r = s.resample_row(miss, sl.mix->bias().data(), y);
+            if (!r.ok()) return failed(r.message.empty() ? "the mix filter's draw failed" : r.message);
+            sl.mix->feed(y);
+            out_[(size_t) miss] = y;
+            emit_a = a = miss;
+        }
+    }
     sl.drafts_offered += T - 1;
     sl.drafts_accepted += std::max(0, emit_a);
     ++sl.windows;
@@ -386,6 +406,7 @@ void Runtime::end_slot(int b, const char* fin) {
     if (!sl.cached) slot_session(b).kv_trim(0);   // nothing keeps the conversation: its cells go back to the KV pool
     sl.idle_busy = busy_now();
     sl.guard.reset();
+    sl.mix.reset();
 }
 
 namespace {

@@ -24,6 +24,7 @@
 #include "basalt/platform/system.hpp"
 #include "basalt/program/conv_cache.hpp"
 #include "basalt/program/grammar/guard.hpp"
+#include "basalt/program/mix_filter.hpp"
 #include "basalt/program/options.hpp"
 #include "basalt/program/ppl_gate.hpp"
 #include "basalt/program/tokenizer.hpp"
@@ -376,6 +377,7 @@ public:
         // the request's grammar (the batch windows' form of the solo loop's `gguard`): the window's kept picks are
         // scanned, the first refused one is resampled under the mask, and the segment ends there
         std::unique_ptr<basalt::program::grammar::Guard> guard;
+        std::unique_ptr<basalt::program::mix::Filter> mix;   // the request's language-mixing filter (the solo loop's `mixf`)
         int lp_top = -1;   ///< the request's logprobs=K: a BP line ahead of the BT line for every kept pick (-1: off)
         // the drafter's side of the slot: the drafts its session left for the slot's next window and their chances, its
         // prompt-lookup history and last proposal

@@ -67,6 +67,7 @@ protected:
     std::unique_ptr<basalt::program::grammar::Guard> gguard{};
     bool grammar_dead{};   // the grammar allowed no token: the reply ends as an error
     int64_t grammar_resamples{};
+    std::unique_ptr<basalt::program::mix::Filter> mixf{};   // the language-mixing filter (BASALT_MIX_DIR), off with a grammar
     basalt::program::PplGate* ppl{};
     bool bad{};
     std::vector<int32_t> ids32{};
