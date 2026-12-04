@@ -5,6 +5,7 @@
 #include "logprobs.hpp"
 
 #include <algorithm>
+#include <chrono>
 
 namespace basalt::program::serve {
 
@@ -237,6 +238,11 @@ Flow Request::parse() {
 
     grammar_resamples = 0;
     grammar_dead = false;
+    mixf.reset();
+    if (gguard == nullptr || !gguard->on())
+        if (auto mt = basalt::program::mix::Tables::get(runtime_.n_vocab))
+            mixf = std::make_unique<basalt::program::mix::Filter>(std::move(mt), ids.data(), ids.size(),
+                                                                  (uint64_t) std::chrono::steady_clock::now().time_since_epoch().count());
     runtime_.req_imgs.clear();
     if (geni && !runtime_.o.vision) { std::printf("ERR this engine was started without --vision or --vision-external\n"); return Flow::next; }
 

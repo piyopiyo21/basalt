@@ -139,6 +139,21 @@ Flow Request::decode_loop(B& b) {
                 ++grammar_resamples;
             }
         }
+        if (mixf != nullptr && ppl == nullptr && emit_a >= e0) {
+            // the language-mixing filter: the first pick it shifts away is drawn again under its bias, the window ends there
+            const ReplyRows pre = reply_rows(outv.data(), e0, emit_a, produced_n, max_new, eos_ids, false);
+            const int miss = mixf->scan(outv.data(), e0 + pre.emit, e0, req_sp.temperature, req_sp.greedy);
+            if (miss >= 0) {
+                int32_t mtok = 0;
+                if (!b.resample_row(miss, p, mixf->bias(), mtok, runtime_.err)) {
+                    std::printf("ERR %s\n", runtime_.err.empty() ? "the mix filter's draw failed" : runtime_.err.c_str());
+                    return Flow::error;
+                }
+                mixf->feed(mtok);
+                outv[(size_t) miss] = mtok;
+                emit_a = a = miss;
+            }
+        }
         if (req_logprobs >= 0 && ppl == nullptr && emit_a >= e0) {   // the picks are final: read their rows before the commit
             constexpr int S = basalt::kernels::kLogprobStride;
             lp_rows.resize((size_t) (emit_a + 1 - e0) * S);
@@ -271,6 +286,9 @@ Flow Request::decode_loop(B& b) {
         basalt::log::info("basalt grammar", "%lld windows checked, %lld masked resamples, %.3f ms in grammar code (%.2f us/window)",
                      (long long) gguard->windows(), (long long) grammar_resamples, gguard->ms(),
                      gguard->windows() > 0 ? gguard->ms() * 1000.0 / (double) gguard->windows() : 0.0);
+    if (mixf != nullptr)
+        basalt::log::info("basalt mix", "%lld picks redrawn, %lld shifted picks kept", (long long) mixf->redraws(),
+                          (long long) mixf->kept());
     b.decode_end();
     if (ppl != nullptr && !ppl->finish(runtime_.err)) {
         std::printf("ERR %s\n", runtime_.err.c_str());
