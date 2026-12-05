@@ -36,6 +36,7 @@ struct Tables {
     std::vector<uint8_t> lists;  // list bits per token, n_vocab long
     int32_t think_start = -1, think_end = -1;
     float penalty = 5.f, eng_cap = 5.f;
+    float upenalty = 5.f;   // the unconditional list's shift (BASALT_MIX_UPENALTY, default: the penalty)
 
     // the process's tables, loaded once from the environment; null when the filter is off or the files are unusable
     static std::shared_ptr<const Tables> get(int64_t n_vocab) {
@@ -91,8 +92,13 @@ private:
             const float v = (float) std::atof(e);
             if (v > 0.f && std::isfinite(v)) t->penalty = v;
         }
+        t->upenalty = t->penalty;
+        if (const char* e = std::getenv("BASALT_MIX_UPENALTY"); e && *e) {
+            const float v = (float) std::atof(e);
+            if (v >= 0.f && std::isfinite(v)) t->upenalty = v;
+        }
         basalt::log::info("basalt mix", "language-mixing filter on: %zu unconditional, %zu kor, %zu glue, %zu eng tokens, "
-                          "class table %zu, shift %g, think %d/%d", nu, nk, ng, ne, t->cls.size(), (double) t->penalty,
+                          "class table %zu, shift %g (unconditional %g), think %d/%d", nu, nk, ng, ne, t->cls.size(), (double) t->penalty, (double) t->upenalty,
                           t->think_start, t->think_end);
         return t;
     }
@@ -102,7 +108,9 @@ private:
 class Filter {
 public:
     // `prompt` ends where generation starts: a thinking block it leaves open defers the filter until it is closed
-    Filter(std::shared_ptr<const Tables> t, const int64_t* prompt, size_t n, uint64_t seed) : t_(std::move(t)), rng_(seed) {
+    // `foreign`: the request asks for Japanese / Chinese / Han text (the server's judgement): the unconditional list is off
+    Filter(std::shared_ptr<const Tables> t, const int64_t* prompt, size_t n, uint64_t seed, bool foreign = false)
+        : t_(std::move(t)), rng_(seed), u_off_(foreign) {
         for (size_t i = n; i-- > 0;) {
             if (prompt[i] == t_->think_end) break;
             if (prompt[i] == t_->think_start) { in_think_ = true; break; }
@@ -176,7 +184,7 @@ private:
         return s;
     }
     float ctx(float cap) const { return t_->penalty < cap ? t_->penalty : cap; }
-    float row() const { return !in_think_ && !foreign_ ? t_->penalty : 0.f; }
+    float row() const { return !in_think_ && !foreign_ && !u_off_ ? t_->upenalty : 0.f; }
     float row_kor() const { return !in_think_ && kor_ ? ctx(kCtxMaxShift) : 0.f; }
     float row_glue() const { return !in_think_ && kor_eng_ ? ctx(kCtxMaxShift) : 0.f; }
     float row_eng() const { return !in_think_ && kor_eng_ && t_->eng_cap > 0.f ? ctx(t_->eng_cap) : 0.f; }
@@ -184,6 +192,7 @@ private:
     std::shared_ptr<const Tables> t_;
     std::mt19937_64 rng_;
     std::vector<float> bias_;
+    bool u_off_ = false;
     bool in_think_ = false, kor_ = false, kor_eng_ = false, foreign_ = false;
     uint8_t depth_ = 0, saved_ = 0;
     int64_t redraws_ = 0, kept_ = 0;

@@ -58,6 +58,7 @@ protected:
     int req_clip{};
     int req_logprobs{};   // logprobs=K: a P line ahead of every sent pick, with the K likeliest tokens (-1: off)
     std::vector<float> req_bias{};
+    bool req_mix_foreign{};   // mix_foreign=1: the reply is asked in Japanese / Chinese / Han (the mix filter's unconditional list off)
     std::string emb_path{};
     std::vector<int64_t> ids{};
     std::string pe{};
