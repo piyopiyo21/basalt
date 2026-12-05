@@ -26,6 +26,7 @@ from serve.engine.errors import (ClientGone, EngineDied, EngineError, EngineStar
                                  ModelUnavailable, ServerStarting)
 from serve.api.grammar import REQUEST_KEY as GRAMMAR_KEY
 from serve.api.logit_bias import REQUEST_KEY as BIAS_KEY, checked as checked_bias
+from serve.api.mix import mix_foreign
 from serve.api.logprobs import REQUEST_KEY as LOGPROBS_KEY, checked as checked_logprobs
 from serve.config import PENALTY_WINDOW_MAX, _num, checked_sampling
 from serve.frontend import anthropic_to_messages, forced_call, openai_to_messages
@@ -999,6 +1000,7 @@ def make_handler(target: Service | Router):
             self._take_turn(bool(req.get("stream")))
             self.svc.load()
             req[BIAS_KEY] = checked_bias(req, self.svc.engine)     # a bad logit_bias is a 400 before streaming
+            req["_mix_foreign"] = mix_foreign(messages)
             ids, thinking, max_new = self.svc.prepare(messages, tools, kw, max_new, force=force,
                                                  image_access=self._image_access())
             _debug_req("openai", req, messages, tools, max_new, thinking, len(ids))
