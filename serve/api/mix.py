@@ -2,6 +2,7 @@
 Japanese, Chinese or Han characters, so the filter's unconditional list (kana, multi-ideograph tokens) stays off."""
 from __future__ import annotations
 
+import os
 import re
 
 _ASK = re.compile(r"일본어|일어로|중국어|중문|한자|한문|일본 ?말|중국 ?말|日本語|日语|中文|汉语|漢語|漢字|汉字|japanese|chinese|kanji|hanzi",
@@ -19,7 +20,10 @@ def _text(content) -> str:
 
 
 def mix_foreign(messages) -> bool:
-    """True when the last user message asks for Japanese / Chinese / Han, or is written in them without Hangul."""
+    """True when the last user message asks for Japanese / Chinese / Han, or is written in them without Hangul.
+    BASALT_MIX_FOREIGN=0 turns the judgement off (every request keeps the unconditional list)."""
+    if os.environ.get("BASALT_MIX_FOREIGN") == "0":
+        return False
     for m in reversed(messages or []):
         if isinstance(m, dict) and m.get("role") == "user":
             t = _text(m.get("content"))
