@@ -19,6 +19,19 @@ def _text(content) -> str:
     return ""
 
 
+def _last_user(messages) -> str:
+    for m in reversed(messages or []):
+        if isinstance(m, dict) and m.get("role") == "user":
+            return _text(m.get("content"))
+    return ""
+
+
+def mix_kor_prompt(messages) -> bool:
+    """True when the last user message holds a Hangul syllable: the filter's paragraph-start shift is on (Eke Hive
+    hanja_korean_prompt)."""
+    return bool(_HANGUL.search(_last_user(messages)))
+
+
 def mix_foreign(messages) -> bool:
     """True when the last user message asks for Japanese / Chinese / Han, or is written in them without Hangul.
     BASALT_MIX_FOREIGN=0 turns the judgement off (every request keeps the unconditional list)."""

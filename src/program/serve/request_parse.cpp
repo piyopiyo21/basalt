@@ -48,6 +48,7 @@ Flow Request::parse() {
     req_smooth_curve = 1.0f;
     req_bias_present = false;
     req_mix_foreign = false;
+    req_mix_kor = false;
     req_reply = -1;         // reply=N: the ids past the first N are the reply this request continues, the server's close tokens included
     req_gprompt = -1;       // gprompt=N: the first N ids are the prompt, the rest tokens the request has already generated
     req_cvec = 1;   // cvec=0|1: a loaded control vector for this request (on when absent)
@@ -76,6 +77,7 @@ Flow Request::parse() {
             if (key == "logit_bias") { req_bias_text = tok.substr(eq + 1); req_bias_present = true; }
             else if (key == "grammar") req_grammar_text = tok.substr(eq + 1);
             else if (key == "mix_foreign") req_mix_foreign = std::atoi(tok.c_str() + eq + 1) != 0;
+            else if (key == "mix_kor") req_mix_kor = std::atoi(tok.c_str() + eq + 1) != 0;
             else if (key == "reply") req_reply = std::atoll(tok.c_str() + eq + 1);
             else if (key == "gprompt") req_gprompt = std::atoll(tok.c_str() + eq + 1);
             else if (key == "cvec") req_cvec = std::atoi(tok.c_str() + eq + 1);
@@ -245,7 +247,7 @@ Flow Request::parse() {
         if (auto mt = basalt::program::mix::Tables::get(runtime_.n_vocab))
             mixf = std::make_unique<basalt::program::mix::Filter>(std::move(mt), ids.data(), ids.size(),
                                                                   (uint64_t) std::chrono::steady_clock::now().time_since_epoch().count(),
-                                                                  req_mix_foreign);
+                                                                  req_mix_foreign, req_mix_kor);
     runtime_.req_imgs.clear();
     if (geni && !runtime_.o.vision) { std::printf("ERR this engine was started without --vision or --vision-external\n"); return Flow::next; }
 

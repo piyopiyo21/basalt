@@ -8,7 +8,8 @@
 // tools/build_cjk_mask.py --context (ascending little-endian int32 ids; one class byte per token).
 //
 // On when BASALT_MIX_DIR names a folder holding fn-cjk-mask.bin and qwen-mix.{ctx,kor,glue,eng}.bin;
-// BASALT_MIX_THINK=<think id>,<close id> (default 248068,248069: the Qwen4 vocabulary); BASALT_MIX_PENALTY (default 5).
+// BASALT_MIX_THINK=<think id>,<close id> (default 248068,248069: the Qwen4 vocabulary); BASALT_MIX_PENALTY (default 5);
+// BASALT_MIX_PARA (default 3.5, 0 = off): the glue/eng shift at a fresh line after Korean prose of a Korean request (Eke Hive 20e75ea).
 #pragma once
 
 #include <cmath>
@@ -28,6 +29,7 @@ namespace basalt::program::mix {
 constexpr uint8_t kCtxKor = 1, kCtxEnd = 2, kCtxForeign = 3, kCtxHan = 8, kCtxLatin = 16, kCtxOpen = 32, kCtxClose = 64,
                   kCtxLine = 128;
 constexpr float kCtxMaxShift = 5.f;
+constexpr float kCtxParaShift = 3.5f;   // gentle paragraph-start shift against English drift inside Korean answers
 // list bits of a token: 1 unconditional, 2 kor, 4 glue, 8 eng
 constexpr uint8_t kListU = 1, kListKor = 2, kListGlue = 4, kListEng = 8;
 
@@ -37,6 +39,7 @@ struct Tables {
     int32_t think_start = -1, think_end = -1;
     float penalty = 5.f, eng_cap = 5.f;
     float upenalty = 5.f;   // the unconditional list's shift (BASALT_MIX_UPENALTY, default: the penalty)
+    float para_cap = kCtxParaShift;   // BASALT_MIX_PARA
 
     // the process's tables, loaded once from the environment; null when the filter is off or the files are unusable
     static std::shared_ptr<const Tables> get(int64_t n_vocab) {
@@ -97,8 +100,12 @@ private:
             const float v = (float) std::atof(e);
             if (v >= 0.f && std::isfinite(v)) t->upenalty = v;
         }
+        if (const char* e = std::getenv("BASALT_MIX_PARA"); e && *e) {
+            const float v = (float) std::atof(e);
+            if (v >= 0.f && std::isfinite(v)) t->para_cap = v;
+        }
         basalt::log::info("basalt mix", "language-mixing filter on: %zu unconditional, %zu kor, %zu glue, %zu eng tokens, "
-                          "class table %zu, shift %g (unconditional %g), think %d/%d", nu, nk, ng, ne, t->cls.size(), (double) t->penalty, (double) t->upenalty,
+                          "class table %zu, shift %g (unconditional %g, paragraph %g), think %d/%d", nu, nk, ng, ne, t->cls.size(), (double) t->penalty, (double) t->upenalty, (double) t->para_cap,
                           t->think_start, t->think_end);
         return t;
     }
@@ -109,8 +116,9 @@ class Filter {
 public:
     // `prompt` ends where generation starts: a thinking block it leaves open defers the filter until it is closed
     // `foreign`: the request asks for Japanese / Chinese / Han text (the server's judgement): the unconditional list is off
-    Filter(std::shared_ptr<const Tables> t, const int64_t* prompt, size_t n, uint64_t seed, bool foreign = false)
-        : t_(std::move(t)), rng_(seed), u_off_(foreign) {
+    // `kor_prompt`: the last user message holds Hangul (the paragraph-start shift is on)
+    Filter(std::shared_ptr<const Tables> t, const int64_t* prompt, size_t n, uint64_t seed, bool foreign = false, bool kor_prompt = false)
+        : t_(std::move(t)), rng_(seed), u_off_(foreign), kor_prompt_(kor_prompt) {
         for (size_t i = n; i-- > 0;) {
             if (prompt[i] == t_->think_end) break;
             if (prompt[i] == t_->think_start) { in_think_ = true; break; }
@@ -151,22 +159,41 @@ public:
     void feed(int32_t tok) {
         if (tok >= 0 && (size_t) tok < t_->cls.size()) {
             const uint8_t c = t_->cls[(size_t) tok], e = c & 3;
+            const bool is_fence = e == kCtxEnd && (c & kCtxHan);              // toggles a ``` code fence
+            const bool is_quote = e == kCtxEnd && (c & 4) && !is_fence;       // ends in a straight double quote
+            const bool was_kor = kor_ || para_kor_;
             if (c & kCtxLine) depth_ = 0;
-            if ((c & kCtxClose) && depth_ > 0 && --depth_ == 0) { kor_ = saved_ & 1; kor_eng_ = saved_ & 2; foreign_ = saved_ & 4; }
+            if ((c & kCtxClose) && depth_ > 0 && --depth_ == 0) {
+                kor_ = saved_ & 1; kor_eng_ = saved_ & 2; foreign_ = saved_ & 4; para_eng_ = para_kor_ = false;
+            }
             if (c & kCtxOpen) {
                 if (depth_ == 0) saved_ = (uint8_t) ((kor_ ? 1 : 0) | (kor_eng_ ? 2 : 0) | (foreign_ ? 4 : 0));
                 if (depth_ < 255) ++depth_;
             }
-            if (e == kCtxKor) { kor_ = true; foreign_ = false; kor_eng_ = !(c & kCtxLatin); }
-            else {
-                if (e == kCtxEnd) kor_ = kor_eng_ = false;
-                else if (e == kCtxForeign) { kor_ = kor_eng_ = false; foreign_ = true; }
-                else if ((c & kCtxHan) && !kor_) foreign_ = true;
-                if (c & kCtxLatin) kor_eng_ = false;
+            if (is_fence) {
+                in_code_ = !in_code_;
+                kor_ = kor_eng_ = para_eng_ = para_kor_ = false;
+            } else if (e == kCtxKor) {
+                kor_ = true; kor_seen_ = true; foreign_ = false; para_eng_ = para_kor_ = false;
+                kor_eng_ = !(c & kCtxLatin);
+            } else if (is_quote) {
+                kor_eng_ = false;   // English quoted after Korean stays free; single ideographs stay shifted (kor_)
+                if (c & kCtxLatin) para_eng_ = false;
+            } else {
+                if (e == kCtxEnd) {
+                    kor_ = kor_eng_ = false;
+                    para_eng_ = para_kor_ = (c & kCtxLine) && kor_prompt_ && kor_seen_ && was_kor && !foreign_ && !in_code_ && depth_ == 0;
+                } else if (e == kCtxForeign) {
+                    kor_ = kor_eng_ = para_eng_ = para_kor_ = false; foreign_ = true;
+                } else if ((c & kCtxHan) && !kor_ && !para_kor_) {
+                    foreign_ = true;
+                }
+                if (c & kCtxLatin) { kor_eng_ = false; para_eng_ = false; }
             }
         }
-        if (in_think_) { if (tok == t_->think_end) { in_think_ = false; kor_ = kor_eng_ = foreign_ = false; depth_ = 0; } }
-        else if (tok == t_->think_start) in_think_ = true;
+        if (in_think_) {
+            if (tok == t_->think_end) { in_think_ = false; kor_ = kor_eng_ = kor_seen_ = para_eng_ = para_kor_ = in_code_ = foreign_ = false; depth_ = 0; }
+        } else if (tok == t_->think_start) in_think_ = true;
     }
     int64_t redraws() const { return redraws_; }
     int64_t kept() const { return kept_; }
@@ -185,15 +212,24 @@ private:
     }
     float ctx(float cap) const { return t_->penalty < cap ? t_->penalty : cap; }
     float row() const { return !in_think_ && !foreign_ && !u_off_ ? t_->upenalty : 0.f; }
-    float row_kor() const { return !in_think_ && kor_ ? ctx(kCtxMaxShift) : 0.f; }
-    float row_glue() const { return !in_think_ && kor_eng_ ? ctx(kCtxMaxShift) : 0.f; }
-    float row_eng() const { return !in_think_ && kor_eng_ && t_->eng_cap > 0.f ? ctx(t_->eng_cap) : 0.f; }
+    float row_kor() const { return !in_think_ && (kor_ || para_kor_) ? ctx(kCtxMaxShift) : 0.f; }
+    float row_glue() const {
+        if (in_think_) return 0.f;
+        if (kor_eng_) return ctx(kCtxMaxShift);
+        return para_eng_ && t_->para_cap > 0.f ? ctx(t_->para_cap) : 0.f;
+    }
+    float row_eng() const {
+        if (in_think_ || t_->eng_cap <= 0.f) return 0.f;
+        if (kor_eng_) return ctx(t_->eng_cap);
+        return para_eng_ && t_->para_cap > 0.f ? ctx(t_->para_cap < t_->eng_cap ? t_->para_cap : t_->eng_cap) : 0.f;
+    }
 
     std::shared_ptr<const Tables> t_;
     std::mt19937_64 rng_;
     std::vector<float> bias_;
-    bool u_off_ = false;
+    bool u_off_ = false, kor_prompt_ = false;
     bool in_think_ = false, kor_ = false, kor_eng_ = false, foreign_ = false;
+    bool kor_seen_ = false, para_eng_ = false, para_kor_ = false, in_code_ = false;
     uint8_t depth_ = 0, saved_ = 0;
     int64_t redraws_ = 0, kept_ = 0;
 };
