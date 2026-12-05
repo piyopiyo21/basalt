@@ -1039,6 +1039,7 @@ class ProcessEngine:
         reply = sampling.get(REPLY_KEY)
         rk = f" reply={int(reply)}" if _number(reply) and int(reply) > 0 else ""   # the ids past it are the reply so far
         mix = " mix_foreign=1" if sampling.get("_mix_foreign") else ""   # the mix filter: a reply asked in Japanese / Chinese / Han
+        mix += " mix_kor=1" if sampling.get("_mix_kor") else ""          # the mix filter: a Korean request (paragraph-start shift)
         return keys + ProcessEngine.projection_key(sampling) + bias_key(sampling.get(BIAS_KEY)) \
             + gram + gp + rk + logprobs_key(sampling.get(LOGPROBS_KEY)) + mix
 
