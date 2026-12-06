@@ -169,6 +169,10 @@ private:
     /// One pass of draft_batch: its sessions are slots out0 .. out0 + count - 1 of the call.
     bool draft_pass(const int* sess, const int32_t* anchor, const int64_t* pos, int count, int out0, cudaStream_t s,
                     std::string& err, const kernels::CandidateDraw* draws = nullptr);
+    /// Enqueues the static-shaped solo draft body (for eager execution or per-session CUDA graph capture).
+    void emit_draft(int sess, int64_t pos, int64_t min_pos, bool use_pos_dev,
+                    const kernels::CandidateDraw* draw_in, cudaStream_t s);
+    void destroy_draft_graphs();
 
     Dflash2Config c_;
     int64_t n_embd_ = 0, n_vocab_ = 0, cap_ = 0;
@@ -248,6 +252,11 @@ private:
     int64_t att_cells_ = 0;
     int rows_max_ = 0;          // the rows the draft scratch holds (block x batch slots)
     bool batch_synced_ = true;
+    // per-session CUDA graph capture for solo draft() (--exp df_graph=1, default on)
+    bool df_graph_on_ = true;
+    bool draft_warmed_ = false;
+    std::vector<cudaGraphExec_t> draft_exec_;
+    std::vector<uint8_t> draft_tried_;
 };
 
 }  // namespace basalt::core
