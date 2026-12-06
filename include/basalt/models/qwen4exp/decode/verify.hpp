@@ -829,6 +829,11 @@ private:
     int tile_type(int64_t l) const;
     // the zero-doorbell graph's routed experts of layer l on the tiles
     bool tile_layer(int64_t l) const { return ar_on() && tile_type(l) != 0; }
+    // the device-planned partial-resident tail's GPU-hit routed experts on tensor cores (--exp dm_tile=1, default on)
+    bool dm_tile_layer(int64_t l) const;
+    bool dm_tile_on_ = false;
+    int dm_tile_reserve_sms_ = 0;
+    size_t hit_scratch_bytes_ = 0;
     float* hit_xs_ = nullptr;
     void* hit_scratch_ = nullptr;
     float *head_mixed_ = nullptr, *head_inj_ = nullptr, *head_logits_ = nullptr;
