@@ -25,18 +25,18 @@ jobs:
           python-version: "3.12"
       - name: Configure
         run: >
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DBASALT_MODELS=mistral5
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON "-DBASALT_MODELS=qwen4exp;mistral5"
           -DBASALT_PYTHON_ENV=OFF -DBASALT_CUDA_RUNPATH=OFF -DCMAKE_CUDA_ARCHITECTURES=120
           -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_CUDA_COMPILER_LAUNCHER=ccache
       - name: Build
-        run: cmake --build build -j "$(nproc)" --target basalt basalt-bench mxfp4_cpu_rows_test
+        run: cmake --build build -j "$(nproc)" --target basalt basalt-bench basalt-device basalt-vision mxfp4_cpu_rows_test
       - name: Collect
         run: |
           mkdir out
-          find build bin -name 'basalt.exe' -o -name 'basalt-bench.exe' -o -name 'mxfp4_cpu_rows_test.exe' | while read -r f; do cp "$f" out/; done
+          find build bin -name 'basalt.exe' -o -name "basalt-*.exe" -o -name 'mxfp4_cpu_rows_test.exe' | while read -r f; do cp "$f" out/; done
           ls -la out; (cd out && sha256sum *.exe | tee SHA256SUMS)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: nano-3896-windows-x64
+          name: qwen-nano-3896-windows-x64
           path: out/*
           if-no-files-found: error
